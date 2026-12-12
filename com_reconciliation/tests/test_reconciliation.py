@@ -14,7 +14,7 @@ os.environ.update(APP_PASSWORD="test-password-1", LOCAL_DEV="1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import flask_app  # noqa: E402
-from utils.parsers import to_date  # noqa: E402
+from utils.parsers import to_date, to_float  # noqa: E402
 
 BANK = ["Transaction ID", "Value Date", "Cr/Dr", "Transaction Amount(INR)", "Name", "Policy No/ Member ID"]
 LEDGER = ["Account No", "Tranx ID", "Member Name", "Payment Mode", "Credit", "Debit", "Transaction Date"]
@@ -204,3 +204,50 @@ def test_pages_need_the_password(tool):
 def test_a_sixth_user_does_not_push_out_the_first(tool):
     others = [Tool() for _ in range(6)]
     assert len(others) == 6 and tool.session
+
+
+# --- found by the independent review
+def test_placeholder_ledger_ids_do_not_drop_entries(tool):
+    assert tool.load("member", [ledger("-"), ledger("-", member="001-RD00002")])["inserted"] == 2
+
+
+def test_unreadable_amount_is_never_matched(tool):
+    r = tool.run([bank("TXN0001", "lots"), bank("TXN0002", 300), bank("TXN0003", 200)], [ledger("L1", 500)])
+    assert counts(r) == (2, 1, 0)
+    assert "amount could not be read" in r["details"][0]["issues"][0]
+
+
+@pytest.mark.parametrize("text", ["1,000.00 Cr", "1,000.00 Cr.", "1000 DR", "Rs. 1,000", "\u20b91,000"])
+def test_amounts_with_labels_are_read(text):
+    assert to_float(text) == 1000
+
+
+def test_words_are_not_a_reference(tool):
+    assert tool.load("txn", [bank("BY CASH"), bank("BY CASH")])["inserted"] == 2
+
+
+def test_one_member_twice_in_a_bulk_cell_keeps_both(tool):
+    assert tool.load("txn", [bank("TXN0001", 1000, "001-RD00001 - 500 001-RD00001 - 500")])["inserted"] == 2
+
+
+def test_csv_references_keep_every_digit(tool):
+    head = ",".join(BANK) + "\n"
+    line = "{},05/11/2026,CR,500,Asha,001-RD00001\n"
+    first = (head + line.format("4123456789012345671") + line.format("4123456789012345672") + line.format("")).encode()
+    assert tool.load("txn", None, "a.csv", first)["inserted"] == 3
+    assert tool.load("txn", None, "b.csv", (head + line.format("4123456789012345671")).encode())["inserted"] == 0
+
+
+def test_ledger_entry_without_a_date_is_listed(tool):
+    r = tool.run([bank("TXN0001")], [ledger("L1"), ledger("L2", 77, "001-RD00002", day=None)])
+    assert [(x["member_id"], x["date"]) for x in r["ledger_only"]] == [("001-RD00002", None)]
+
+
+def test_shared_deposit_lists_each_members_share(tool):
+    r = tool.run([bank("TXN0001", 1000, "001-RD00001 001-RD00002")], [ledger("L1", 600), ledger("L2", 400, "001-RD00002")])
+    assert sorted(x["amount"] for x in r["matched_details"]) == [400, 600]
+
+
+def test_rows_that_state_a_direction_are_matched_first(tool):
+    r = tool.run([bank("TXN0001", way=None), bank("TXN0002", way="CR")], [ledger("L1", 500), ledger("L2", None, debit=500)])
+    assert counts(r) == (2, 0, 0)

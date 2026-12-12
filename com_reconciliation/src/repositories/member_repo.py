@@ -4,13 +4,15 @@ from __future__ import annotations
 import hashlib
 
 from models.database import Member
+from repositories.transaction_repo import is_reference
 
 
 def _dedup_key(row: dict) -> str:
-    if row.get("tranx_id"):
+    if is_reference(row.get("tranx_id")):
         return f"tranx:{row['tranx_id']}"
     parts = [
         str(row.get("member_id") or ""),
+        str(row.get("tranx_id") or ""),
         str(row.get("transaction_date") or ""),
         str(row.get("credit") or ""),
         str(row.get("debit") or ""),
@@ -28,7 +30,7 @@ class MemberRepository:
     def insert_if_new(self, row: dict) -> bool:
         key = _dedup_key(row)
         with self.Session() as session:
-            if row.get("tranx_id"):
+            if is_reference(row.get("tranx_id")):
                 existing = session.query(Member).filter(Member.tranx_id == row["tranx_id"]).first()
                 if existing is not None:
                     return False

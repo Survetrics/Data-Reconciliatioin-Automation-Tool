@@ -153,7 +153,7 @@ def _read_raw_no_header(path: str, sheet_name=0) -> pd.DataFrame:
 def _read_with_header(path: str, header_row: int, sheet_name=0) -> pd.DataFrame:
     ext = Path(path).suffix.lower()
     if ext == ".csv":
-        return pd.read_csv(path, header=header_row)
+        return pd.read_csv(path, header=header_row, dtype=str)  # as text, so long references keep every digit
     return pd.read_excel(path, header=header_row, sheet_name=sheet_name)
 
 
@@ -260,7 +260,7 @@ def to_float(value) -> Optional[float]:
     if value is None:
         return None
     if isinstance(value, str):
-        value = value.replace(",", "").replace("Cr.", "").replace("Dr.", "").strip()
+        value = re.sub(r"(?i)^\s*(rs\.?|inr|\u20b9)|\b(cr|dr)\b\.?\s*$|(?<=\d)(cr|dr)\.?\s*$|,", "", value).strip()
         if not value or value == "-":
             return None
     try:
@@ -545,8 +545,9 @@ def _parse_transaction_dataframe(df, colmap: dict, bank_label: str, source_file:
                 f"Split from a bulk deposit of {amount:,.2f} covering {len(pairs)} members "
                 f"(original cell: {str(member_cell).strip()!r})"
             )
-            for mid, sub_amount in pairs:
+            for position, (mid, sub_amount) in enumerate(pairs, 1):
                 row = dict(base_row)
+                row["split_position"] = position
                 row["member_ids"] = [mid]
                 row["transaction_amount"] = sub_amount
                 row["description"] = (
@@ -587,7 +588,10 @@ def _normalize_cr_dr(raw_crdr: Optional[str], bank_txn_type) -> Optional[str]:
 def _str_or_none(value) -> Optional[str]:
     if value is None:
         return None
-    if isinstance(value, float) and value != value:
-        return None
+    if isinstance(value, float):
+        if value != value:
+            return None
+        if value.is_integer():  # Excel numbers: 412345678901.0 is the reference 412345678901
+            value = int(value)
     s = str(value).strip()
     return s if s else None

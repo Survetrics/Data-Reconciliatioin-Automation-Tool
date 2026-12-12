@@ -69,7 +69,7 @@ class Member(Base):
     member_id = Column(String(64), nullable=False, index=True)  # = "Account No", normalized
 
     # --- identifiers carried for display / audit only, never matched on ---
-    tranx_id = Column(String(64), nullable=True, index=True, unique=True)
+    tranx_id = Column(String(64), nullable=True, index=True)  # can be a filler like "-"
     transaction_number = Column(String(64), nullable=True)
 
     # --- descriptive fields ---

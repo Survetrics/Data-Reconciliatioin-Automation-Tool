@@ -8,6 +8,12 @@ from typing import Optional
 from models.database import Transaction
 
 
+def is_reference(value) -> bool:
+    """A real reference has 4+ letters/digits with a digit among them; "-", "0" and "BY CASH" are fillers."""
+    text = re.sub(r"[^A-Za-z0-9]", "", str(value or "")).strip("0")
+    return len(text) >= 4 and any(ch.isdigit() for ch in text)
+
+
 def _dedup_key(row: dict) -> str:
     """Fingerprint used to skip a row already loaded (e.g. the same file
     uploaded twice, or the same transaction present in two source files).
@@ -15,10 +21,8 @@ def _dedup_key(row: dict) -> str:
     A row with a real bank reference is the same transaction wherever it appears. Without one
     ("-", "0", blank), two equal rows in a file are two real payments, so their position among
     equal rows ("occurrence", see DataLoader) and their file are part of the fingerprint."""
-    reference = re.sub(r"[^A-Za-z0-9]", "", str(row.get("transaction_id") or ""))
-    has_reference = len(reference.strip("0")) >= 4
     parts = [
-        str(row.get("transaction_id")) if has_reference
+        f"{row.get('transaction_id')}/{row.get('split_position', '')}" if is_reference(row.get("transaction_id"))
         else f"{row.get('source') or ''}#{row.get('occurrence', 1)}",
         str(row.get("cr_dr") or ""),
         str(row.get("value_date") or ""),

@@ -190,7 +190,7 @@ class ReconciliationEngine:
         with self.Session() as session:
             undated = [t for t in session.query(Transaction).filter(Transaction.value_date.is_(None)).all()
                        if t.member_ids()]
-            members = session.query(Member).filter(Member.transaction_date.isnot(None)).all()
+            members = session.query(Member).all()
         if not dates and not undated:
             return {"status": "no_data", "message": "No transaction data loaded yet."}
 
@@ -220,13 +220,14 @@ class ReconciliationEngine:
         agg["unmatched"] += len(undated)
         agg["total_processed"] += len(undated)
 
-        # The other direction: ledger entries in the bank files' date range that no bank row accounts for.
+        # The other direction: ledger entries in the bank files' date range that no bank row accounts for,
+        # and the ones with no date at all (they can't be matched to a day).
         ledger_only = [
-            {"date": c.transaction_date.isoformat(), "member_id": c.member_id, "member_name": c.member_name,
+            {"date": c.transaction_date.isoformat() if c.transaction_date else None, "member_id": c.member_id, "member_name": c.member_name,
              "branch": c.branch, "payment_mode": c.payment_mode, "tranx_id": c.tranx_id,
              "credit": c.credit, "debit": c.debit}
-            for c in sorted(members, key=lambda m: (m.transaction_date, m.member_id))
-            if dates and dates[0] <= c.transaction_date <= dates[-1] and c.id not in used_ledger_ids
+            for c in sorted(members, key=lambda m: (m.transaction_date or date_cls.min, m.member_id))
+            if (c.transaction_date is None or (dates and dates[0] <= c.transaction_date <= dates[-1])) and c.id not in used_ledger_ids
         ]
 
         agg["match_rate"] = round(100 * agg["matched"] / agg["total_processed"], 2) if agg["total_processed"] else 0.0
@@ -328,7 +329,7 @@ class ReconciliationEngine:
                 for c in cs:
                     matched.append(self._to_record(
                         t, status="matched", matched_on=f"member_id+date+multi_member_split ({note})",
-                        member=c,
+                        member=c, amount=c.amount(),
                     ))
 
         for mid, group_txns in groups.items():
@@ -360,7 +361,15 @@ class ReconciliationEngine:
                     ))
                 continue
 
-            remaining_txns = [t for t in group_txns if id(t) not in resolved]
+            for t in group_txns:
+                if t.transaction_amount is None and id(t) not in resolved:
+                    resolved.add(id(t))
+                    partial.append(self._to_record(
+                        t, status="partially_matched", matched_on="member_id+date", member=same_date_candidates[0],
+                        issues=["The bank amount could not be read, so it was not matched."]))
+
+            # rows that say money in / out choose first, the ones that don't take what is left
+            remaining_txns = sorted((t for t in group_txns if id(t) not in resolved), key=lambda t: t.cr_dr is None)
             remaining_ledger = [c for c in same_date_candidates if c.id not in used]
 
             # Pass 1: exact single-transaction matches (most common case -
@@ -458,12 +467,13 @@ class ReconciliationEngine:
     @staticmethod
     def _to_record(t: Transaction, status: str, matched_on: Optional[str] = None,
                     issues: Optional[list] = None, expected: Optional[str] = None,
-                    actual: Optional[str] = None, member: Optional[Member] = None) -> dict:
+                    actual: Optional[str] = None, member: Optional[Member] = None,
+                    amount: Optional[float] = None) -> dict:
         mids = t.member_ids()
         return {
             "transaction_id": t.transaction_id,
             "date": t.value_date.isoformat() if t.value_date else None,
-            "amount": t.transaction_amount,
+            "amount": t.transaction_amount if amount is None else amount,  # amount = this member's share
             "cr_dr": t.cr_dr,
             "payment_type": t.source,
             "member_id": member.member_id if member else (mids[0] if mids else None),
