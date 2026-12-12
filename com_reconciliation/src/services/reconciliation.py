@@ -17,7 +17,7 @@ ReconciliationService - thin facade the Streamlit app / API call.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date as date_cls
 from pathlib import Path
 from typing import Optional
@@ -39,6 +39,31 @@ def _close(a: Optional[float], b: Optional[float], tol: float = AMOUNT_TOLERANCE
     return abs(float(a) - float(b)) <= tol
 
 
+def _ledger_direction(c: Member) -> Optional[str]:
+    """"CR" = money in, "DR" = money out, None = the entry doesn't say."""
+    if _positive(c.credit):
+        return "CR"
+    return "DR" if _positive(c.debit) else None
+
+
+def _positive(value) -> bool:
+    return value is not None and float(value) > 0
+
+
+def _same_direction(t: Transaction, c: Member) -> bool:
+    """Money in must face money in. A side that doesn't state its direction fits either."""
+    return None in (t.cr_dr, _ledger_direction(c)) or t.cr_dr == _ledger_direction(c)
+
+
+def _number_repeats(rows: list, fields: tuple) -> None:
+    """Number the equal rows of one file 1, 2, 3... so genuine repeats aren't taken for duplicates."""
+    seen = Counter()
+    for row in rows:
+        key = tuple(str(row.get(f)) for f in fields)
+        seen[key] += 1
+        row["occurrence"] = seen[key]
+
+
 # ---------------------------------------------------------------------------
 # DataLoader
 # ---------------------------------------------------------------------------
@@ -55,7 +80,7 @@ class DataLoader:
 
     # -- transactions (bank/UPI source files) --------------------------------
 
-    def load_transactions_from_file(self, path: str) -> dict:
+    def load_transactions_from_file(self, path: str, name: Optional[str] = None) -> dict:
         """Parse + insert one source/transaction file. Returns
         {parsed, inserted, skipped, error, skipped_details}.
 
@@ -67,12 +92,13 @@ class DataLoader:
         """
         parse_skipped: list = []
         try:
-            rows = parse_transaction_file(path, source_file=Path(path).name, skipped_out=parse_skipped)
+            rows = parse_transaction_file(path, source_file=name or Path(path).name, skipped_out=parse_skipped)
         except ParseError as exc:
             return {"parsed": 0, "inserted": 0, "skipped": 0, "error": str(exc), "skipped_details": []}
         except Exception as exc:  # pragma: no cover - defensive
             return {"parsed": 0, "inserted": 0, "skipped": 0, "error": f"Unexpected error: {exc}", "skipped_details": []}
 
+        _number_repeats(rows, ("source", "transaction_id", "value_date", "transaction_amount", "cr_dr", "member_ids"))
         skipped_details = list(parse_skipped)
         inserted = skipped = 0
         for row in rows:
@@ -100,17 +126,18 @@ class DataLoader:
 
     # -- members (reference / internal ledger files) --------------------------
 
-    def load_members_from_file(self, path: str) -> dict:
+    def load_members_from_file(self, path: str, name: Optional[str] = None) -> dict:
         """Parse + insert one reference/member file. Same {parsed, inserted,
         skipped, error, skipped_details} shape as load_transactions_from_file."""
         parse_skipped: list = []
         try:
-            rows = parse_member_file(path, source_file=Path(path).name, skipped_out=parse_skipped)
+            rows = parse_member_file(path, source_file=name or Path(path).name, skipped_out=parse_skipped)
         except ParseError as exc:
             return {"parsed": 0, "inserted": 0, "skipped": 0, "error": str(exc), "skipped_details": []}
         except Exception as exc:  # pragma: no cover - defensive
             return {"parsed": 0, "inserted": 0, "skipped": 0, "error": f"Unexpected error: {exc}", "skipped_details": []}
 
+        _number_repeats(rows, ("member_id", "transaction_date", "credit", "debit"))
         skipped_details = list(parse_skipped)
         inserted = skipped = 0
         for row in rows:
@@ -160,7 +187,11 @@ class ReconciliationEngine:
         needed because a batch upload usually spans many dates, unlike a
         single automated daily run."""
         dates = self.get_transaction_date_range()
-        if not dates:
+        with self.Session() as session:
+            undated = [t for t in session.query(Transaction).filter(Transaction.value_date.is_(None)).all()
+                       if t.member_ids()]
+            members = session.query(Member).filter(Member.transaction_date.isnot(None)).all()
+        if not dates and not undated:
             return {"status": "no_data", "message": "No transaction data loaded yet."}
 
         daily_results = []
@@ -169,9 +200,11 @@ class ReconciliationEngine:
         agg = {"total_processed": 0, "matched": 0, "partially_matched": 0,
                "unmatched": 0, "non_member_transactions_skipped": 0}
         discrepancy_total = 0.0
+        used_ledger_ids = set()
 
         for d in dates:
             day = self.process_daily_reconciliation(d)
+            used_ledger_ids |= day["used_ledger_ids"]
             daily_results.append({"date": d.isoformat(), "status": "ok", "results": day["summary"]})
             all_matched.extend(day["matched_details"])
             all_details.extend(day["details"])
@@ -179,6 +212,22 @@ class ReconciliationEngine:
                       "unmatched", "non_member_transactions_skipped"):
                 agg[k] += day["summary"][k]
             discrepancy_total += day["summary"]["discrepancy_amount"]
+
+        # A bank row with a member ID but no date can't be matched to a day: report it, never drop it.
+        for t in undated:
+            all_details.append(self._to_record(
+                t, status="unmatched", issues=["The bank row has no readable date, so it could not be matched."]))
+        agg["unmatched"] += len(undated)
+        agg["total_processed"] += len(undated)
+
+        # The other direction: ledger entries in the bank files' date range that no bank row accounts for.
+        ledger_only = [
+            {"date": c.transaction_date.isoformat(), "member_id": c.member_id, "member_name": c.member_name,
+             "branch": c.branch, "payment_mode": c.payment_mode, "tranx_id": c.tranx_id,
+             "credit": c.credit, "debit": c.debit}
+            for c in sorted(members, key=lambda m: (m.transaction_date, m.member_id))
+            if dates and dates[0] <= c.transaction_date <= dates[-1] and c.id not in used_ledger_ids
+        ]
 
         agg["match_rate"] = round(100 * agg["matched"] / agg["total_processed"], 2) if agg["total_processed"] else 0.0
         agg["discrepancy_amount"] = round(discrepancy_total, 2)
@@ -190,6 +239,7 @@ class ReconciliationEngine:
             "daily_results": daily_results,
             "matched_details": all_matched,
             "details": all_details,
+            "ledger_only": ledger_only,
         }
 
     def process_daily_reconciliation(self, target_date: Optional[date_cls] = None) -> dict:
@@ -229,6 +279,7 @@ class ReconciliationEngine:
                 groups[mid].append(t)
 
         resolved = set()  # ids() of Transaction objects already turned into a record
+        used = set()      # Member.id of ledger entries a bank row has accounted for
 
         # Pass 0: bank rows whose Policy No/Member ID cell names two or more
         # members with ONE combined amount and no per-member amount baked
@@ -250,7 +301,8 @@ class ReconciliationEngine:
             per_member_ledger = {}
             all_members_found = True
             for mid in mids:
-                candidates = [c for c in member_index.get(mid, []) if c.transaction_date == target_date]
+                candidates = [c for c in member_index.get(mid, [])
+                              if c.transaction_date == target_date and c.id not in used and _same_direction(t, c)]
                 if not candidates:
                     all_members_found = False
                     break
@@ -263,6 +315,7 @@ class ReconciliationEngine:
                 continue  # doesn't balance - let the normal handling below report it
 
             resolved.add(id(t))
+            used.update(c.id for cs in per_member_ledger.values() for c in cs)
             shares = ", ".join(
                 f"{mid} \u20b9{sum(c.amount() or 0 for c in cs):,.2f}"
                 for mid, cs in per_member_ledger.items()
@@ -308,16 +361,17 @@ class ReconciliationEngine:
                 continue
 
             remaining_txns = [t for t in group_txns if id(t) not in resolved]
-            remaining_ledger = list(same_date_candidates)
+            remaining_ledger = [c for c in same_date_candidates if c.id not in used]
 
             # Pass 1: exact single-transaction matches (most common case -
             # one bank row, one ledger entry, same amount).
             for t in list(remaining_txns):
-                hit = next((c for c in remaining_ledger if _close(c.amount(), t.transaction_amount)), None)
+                hit = next((c for c in remaining_ledger if _same_direction(t, c) and _close(c.amount(), t.transaction_amount)), None)
                 if hit is not None:
                     resolved.add(id(t))
                     remaining_txns.remove(t)
                     remaining_ledger.remove(hit)
+                    used.add(hit.id)
                     matched.append(self._to_record(t, status="matched", matched_on="member_id+date+amount", member=hit))
 
             # Pass 2: whatever's left over on either side for this member on
@@ -329,36 +383,56 @@ class ReconciliationEngine:
             # that was logged as two separate ledger postings), or several
             # on both sides. If the two totals agree, every remaining row on
             # both sides for this member/date is counted as matched together.
-            if remaining_txns and remaining_ledger:
-                txn_total = sum(t.transaction_amount or 0 for t in remaining_txns)
-                ledger_total = sum(c.amount() or 0 for c in remaining_ledger)
-                if _close(txn_total, ledger_total):
-                    representative = remaining_ledger[0]
-                    n_txn, n_ledger = len(remaining_txns), len(remaining_ledger)
-                    if n_txn == 1 and n_ledger > 1:
-                        note = f"1 bank transaction (\u20b9{txn_total:,.2f}) = {n_ledger} ledger entries summed"
-                    elif n_txn > 1 and n_ledger == 1:
-                        note = f"{n_txn} bank transactions totalling \u20b9{txn_total:,.2f} = 1 ledger entry"
-                    else:
-                        note = f"{n_txn} bank transaction(s) totalling \u20b9{txn_total:,.2f} = {n_ledger} ledger entries summed"
-                    for t in remaining_txns:
-                        resolved.add(id(t))
-                        matched.append(self._to_record(
-                            t, status="matched", matched_on=f"member_id+date+summed_amount ({note})",
-                            member=representative,
-                        ))
-                    remaining_txns = []
+            # Money in and money out are totalled separately.
+            for way in ("CR", "DR"):
+                way_txns = [t for t in remaining_txns if t.cr_dr in (way, None)]
+                way_ledger = [c for c in remaining_ledger if _ledger_direction(c) in (way, None)]
+                if not way_txns or not way_ledger:
+                    continue
+                txn_total = sum(t.transaction_amount or 0 for t in way_txns)
+                ledger_total = sum(c.amount() or 0 for c in way_ledger)
+                if not _close(txn_total, ledger_total):
+                    continue
+                n_txn, n_ledger = len(way_txns), len(way_ledger)
+                if n_txn == 1 and n_ledger > 1:
+                    note = f"1 bank transaction (\u20b9{txn_total:,.2f}) = {n_ledger} ledger entries summed"
+                elif n_txn > 1 and n_ledger == 1:
+                    note = f"{n_txn} bank transactions totalling \u20b9{txn_total:,.2f} = 1 ledger entry"
+                else:
+                    note = f"{n_txn} bank transaction(s) totalling \u20b9{txn_total:,.2f} = {n_ledger} ledger entries summed"
+                for t in way_txns:
+                    resolved.add(id(t))
+                    matched.append(self._to_record(
+                        t, status="matched", matched_on=f"member_id+date+summed_amount ({note})",
+                        member=way_ledger[0],
+                    ))
+                used.update(c.id for c in way_ledger)
+                remaining_txns = [t for t in remaining_txns if t not in way_txns]
+                remaining_ledger = [c for c in remaining_ledger if c not in way_ledger]
 
             # Anything still unresolved for this member/date is a genuine
-            # amount mismatch - report it against the nearest ledger entry.
+            # difference - report it against the nearest ledger entry and say why.
             for t in remaining_txns:
                 resolved.add(id(t))
-                c = same_date_candidates[0]
-                diff = abs((c.amount() or 0) - (t.transaction_amount or 0))
+                facing = [c for c in same_date_candidates if _same_direction(t, c)]
+                open_entry = next((c for c in remaining_ledger if c in facing), None)
+                c = open_entry or (facing or same_date_candidates)[0]
+                if open_entry is not None:
+                    used.add(c.id)
+                    diff = abs((c.amount() or 0) - (t.transaction_amount or 0))
+                    issue = f"Amount differs from the internal ledger by \u20b9{diff:,.2f}."
+                elif facing:
+                    diff = abs(t.transaction_amount or 0)
+                    issue = ("The ledger entry for this member and date is already matched to another bank "
+                             "transaction; this may be a second payment that was not entered.")
+                else:
+                    diff = abs(t.transaction_amount or 0)
+                    issue = ("The bank shows money out, but the ledger entry is money in." if t.cr_dr == "DR"
+                             else "The bank shows money in, but the ledger entry is money out.")
                 discrepancy_amount += diff
                 partial.append(self._to_record(
                     t, status="partially_matched", matched_on="member_id+date", member=c,
-                    issues=[f"Amount differs from the internal ledger by \u20b9{diff:,.2f}."],
+                    issues=[issue],
                     expected=f"{c.amount():,.2f}" if c.amount() is not None else None,
                     actual=f"{t.transaction_amount:,.2f}" if t.transaction_amount is not None else None,
                 ))
@@ -378,6 +452,7 @@ class ReconciliationEngine:
             },
             "matched_details": matched,
             "details": partial + unmatched,
+            "used_ledger_ids": used,
         }
 
     @staticmethod

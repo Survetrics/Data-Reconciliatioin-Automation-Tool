@@ -1,6 +1,6 @@
 # Data-Reco — Financial Data Reconciliation Engine
 
-A Python engine (with a Streamlit interface for local testing) that
+A Python engine with a password-protected web page that
 reconciles bank / UPI statements against an internal member ledger —
 matching incoming payments against member/policy records across multiple
 bank formats.
@@ -21,7 +21,7 @@ linked from here.
    file (the "expected" side: what members were supposed to pay, against
    which policy).
 3. **Run reconciliation** — the engine matches each bank transaction to a
-   ledger entry by **member ID + date + amount**, and classifies every row
+   ledger entry by **member ID + date + direction + amount**, and classifies every row
    as:
    - **Matched** — bank row and ledger entry agree
    - **Partially matched** — same member/date but amount differs, or split
@@ -59,35 +59,13 @@ recognizable header is skipped and reported (not silently dropped).
 - **Many-to-one matching**: several bank transactions that together sum to
   one ledger entry (or vice versa) are matched as a group, not just 1:1.
 
-## Project structure
+## Running and deploying
 
-```
-├── streamlit_app.py     # local test UI: uploads, search, results, downloads
-├── reconciliation.py    # DataLoader + ReconciliationService (matching engine)
-├── parsers.py            # Bank-format-agnostic Excel/CSV parsing
-├── database.py            # SQLAlchemy models: Member, Transaction, ReconciliationRecord
-└── requirements.txt
-```
-
-## Running locally
-
-```bash
-pip install -r requirements.txt
-streamlit run streamlit_app.py
-```
-
-Each browser session gets its own private SQLite database (created fresh
-in a temp directory) — nothing persists between sessions by design. The
-Streamlit UI here exists to exercise and test the engine locally; it was
-not intended as a production interface.
+See [com_reconciliation/README.md](com_reconciliation/README.md).
 
 ## Known limitations (in this repo's version)
 
-- Session-only storage — no logins, roles, or persistent history across
-  sessions.
-- Reconciliation currently checks bank → ledger only; a ledger entry with
-  no matching bank row isn't separately flagged.
-- Credit/debit direction isn't yet enforced in the amount comparison.
+- Session-only storage: one shared password, no separate users or roles, and no history across sessions.
 - Amounts are stored as `Float`; a move to fixed-point/`Decimal` is planned
   to avoid paisa-level rounding issues.
 

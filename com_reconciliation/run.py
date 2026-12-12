@@ -1,21 +1,8 @@
-"""Convenience entry point: `python run.py` from the project root."""
+"""Start the web app on your own PC:  python run.py  then open http://127.0.0.1:5000
 
-import sys
-from pathlib import Path
+Needs APP_PASSWORD (12+ characters) and LOCAL_DEV=1 in the environment. Online, gunicorn starts it instead.
+"""
+from flask_app import app
 
-SRC = Path(__file__).resolve().parent / 'src'
-sys.path.insert(0, str(SRC))
-
-import uvicorn  # noqa: E402
-
-from utils.config import get_config  # noqa: E402
-
-if __name__ == '__main__':
-    config = get_config()
-    uvicorn.run(
-        'main:app',
-        host=config.get('server.host', '0.0.0.0'),
-        port=int(config.get('server.port', 8000)),
-        reload=bool(config.get('server.debug', False)),
-        app_dir=str(SRC),
-    )
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, threaded=True)

@@ -272,11 +272,22 @@ def to_float(value) -> Optional[float]:
     return f
 
 
-def to_date(value):
+_NUMERIC_DATE = re.compile(r"\s*(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b")
+
+
+def is_month_first(values) -> bool:
+    """True only when a column of text dates can't be day-first (11/25/2026) and nothing in it
+    says otherwise. Indian statements are day-first, so that is the assumption everywhere else."""
+    pairs = [m.groups() for m in (_NUMERIC_DATE.match(v) for v in values if isinstance(v, str)) if m]
+    return any(int(b) > 12 for _, b in pairs) and not any(int(a) > 12 for a, _ in pairs)
+
+
+def to_date(value, month_first: bool = False):
     if value is None or (isinstance(value, float) and value != value):
         return None
     try:
-        ts = pd.to_datetime(value, errors="coerce", dayfirst=False)
+        day_first = isinstance(value, str) and bool(_NUMERIC_DATE.match(value)) and not month_first
+        ts = pd.to_datetime(value, errors="coerce", dayfirst=day_first)
     except Exception:
         return None
     if pd.isna(ts):
@@ -335,6 +346,7 @@ def parse_member_file(path: str, source_file: Optional[str] = None,
                 })
             continue
         any_sheet_matched = True
+        month_first = is_month_first(df[colmap["transaction_date"]]) if "transaction_date" in colmap else False
 
         for _, r in df.iterrows():
             raw_account_no = r.get(colmap.get("member_id"))
@@ -362,7 +374,7 @@ def parse_member_file(path: str, source_file: Optional[str] = None,
                 "debit": to_float(r.get(colmap.get("debit"))),
                 "o_balance": to_float(r.get(colmap.get("o_balance"))),
                 "c_balance": to_float(r.get(colmap.get("c_balance"))),
-                "transaction_date": to_date(r.get(colmap.get("transaction_date"))),
+                "transaction_date": to_date(r.get(colmap.get("transaction_date")), month_first),
                 "source_file": source_file,
             })
 
@@ -461,11 +473,12 @@ def _parse_transaction_dataframe(df, colmap: dict, bank_label: str, source_file:
     whether or not a caller passes this.
     """
     rows = []
+    month_first = is_month_first(df[colmap["value_date"]]) if "value_date" in colmap else False
     for _, r in df.iterrows():
         member_cell = r.get(colmap.get("member_id_cell"))
         member_ids = extract_ids(member_cell)
 
-        value_date = to_date(r.get(colmap.get("value_date")))
+        value_date = to_date(r.get(colmap.get("value_date")), month_first)
         if value_date is None and not member_ids:
             # stray/blank row that slipped past dropna(how="all") - no date
             # and no member ID means there's nothing to reconcile it against.

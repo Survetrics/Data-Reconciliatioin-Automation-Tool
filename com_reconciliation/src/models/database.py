@@ -178,7 +178,7 @@ class ReconciliationRecord(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
 
-    date = Column(Date, nullable=False, index=True)
+    date = Column(Date, nullable=True, index=True)  # empty when the bank row had no readable date
     transaction_id = Column(String(128), nullable=True)
     member_id = Column(String(64), nullable=True, index=True)
     member_name = Column(String(255), nullable=True)

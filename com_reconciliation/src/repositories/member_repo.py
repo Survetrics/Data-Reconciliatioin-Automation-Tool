@@ -15,6 +15,7 @@ def _dedup_key(row: dict) -> str:
         str(row.get("credit") or ""),
         str(row.get("debit") or ""),
         str(row.get("source_file") or ""),
+        str(row.get("occurrence", 1)),  # two equal rows in one file are two real entries
     ]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 

@@ -16,8 +16,11 @@ Low-memory design:
 
 import csv
 import gc
+import hashlib
+import hmac
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -41,9 +44,15 @@ from utils.parsers import MEMBER_COLUMNS, TRANSACTION_COLUMNS  # noqa: E402
 
 ALLOWED_EXT = {".csv", ".xlsx", ".xls"}
 MAX_SHOW = 300            # max rows rendered per table (downloads are complete)
-MAX_SESSIONS = 5          # cap live sessions (each owns a SQLite DB + engine)
+MAX_SESSIONS = 25         # cap live sessions (each owns a SQLite DB + engine)
 IDLE_SECONDS = 30 * 60    # evict sessions idle longer than this
 MAX_UPLOAD_MB = 200
+
+# Member financial data: the site never runs without a password (any user name is accepted).
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+LOCAL_DEV = os.environ.get("LOCAL_DEV") == "1"   # set LOCAL_DEV=1 to run over plain http on your own PC
+if len(APP_PASSWORD) < 12:
+    raise RuntimeError("Set the APP_PASSWORD environment variable (12+ characters) before starting the app.")
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
@@ -74,6 +83,10 @@ PARTIAL_COLS = [
     ("member_id", "Member ID"), ("member_name", "Member Name"), ("branch", "Branch"),
     ("issues", "Why it's a partial match"), ("expected", "Expected"), ("actual", "Actual"),
 ]
+LEDGER_ONLY_COLS = [
+    ("date", "Date"), ("member_id", "Member ID"), ("member_name", "Member Name"), ("branch", "Branch"),
+    ("payment_mode", "Payment Mode"), ("tranx_id", "Tranx ID"), ("credit", "Credit"), ("debit", "Debit"),
+]
 UNMATCHED_COLS = [
     ("transaction_id", "Transaction ID"), ("date", "Date"), ("payment_type", "Payment Type"),
     ("member_id", "Member ID (as read from the bank row - not found on the ledger)"),
@@ -85,6 +98,7 @@ DOWNLOADS = {
     "matched": ("matched", MATCHED_COLS, "reconciliation_matched.csv"),
     "partial": ("partial", PARTIAL_COLS, "reconciliation_partially_matched.csv"),
     "unmatched": ("unmatched", UNMATCHED_COLS, "reconciliation_unmatched.csv"),
+    "ledger_only": ("ledger_only", LEDGER_ONLY_COLS, "ledger_entries_not_in_bank.csv"),
     "txn_skipped": ("txn_skipped", TXN_SKIP_COLS, "transactions_skipped.csv"),
     "member_skipped": ("member_skipped", MEMBER_SKIP_COLS, "members_skipped.csv"),
 }
@@ -110,7 +124,8 @@ def _new_session():
         "last_seen": time.time(),
         "txn_summaries": [], "member_summaries": [],
         "txn_skipped": [], "member_skipped": [],
-        "result": None, "matched": [], "partial": [], "unmatched": [],
+        "result": None, "matched": [], "partial": [], "unmatched": [], "ledger_only": [],
+        "file_hashes": set(),
         "messages": [],
     }
 
@@ -149,7 +164,7 @@ def get_session(create=True):
 
 
 def _with_cookie(resp, sid):
-    resp.set_cookie("sid", sid, httponly=True, samesite="Lax")
+    resp.set_cookie("sid", sid, httponly=True, samesite="Lax", secure=not LOCAL_DEV)
     return resp
 
 
@@ -325,9 +340,10 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
 
 <hr>
 <h2>3️⃣ Run reconciliation</h2>
-{% if dr.count == 0 %}<div class="msg warn">Load at least one transaction file above before running reconciliation.</div>
-{% else %}<p>Found transaction data across <b>{{ dr.count }}</b> date(s) ({{ span }}). Running reconciliation covers every one of them, not just today.</p>{% endif %}
-<form method="post" action="{{ url_for('run') }}"><button {% if dr.count == 0 %}disabled{% endif %}>🚀 Run reconciliation</button></form>
+{% set nothing = not s.txn_summaries|sum(attribute='inserted') %}
+{% if nothing %}<div class="msg warn">Load at least one transaction file above before running reconciliation.</div>
+{% elif dr.count %}<p>Found transaction data across <b>{{ dr.count }}</b> date(s) ({{ span }}). Running reconciliation covers every one of them, not just today.</p>{% endif %}
+<form method="post" action="{{ url_for('run') }}"><button {% if nothing %}disabled{% endif %}>🚀 Run reconciliation</button></form>
 
 {% if res %}
   {% if res.status == 'no_data' %}<div class="msg warn">{{ res.message }}</div>
@@ -355,6 +371,8 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
     {{ section('✅ Matched', s.matched, matched_cols, 'matched', 'No transactions matched cleanly.', false) }}
     {{ section('🟡 Partially matched', s.partial, partial_cols, 'partial', 'No partially-matched transactions.', true) }}
     {{ section('🔴 Unmatched', s.unmatched, unmatched_cols, 'unmatched', 'No unmatched transactions.', true) }}
+    <p class="cap">Ledger entries dated within the bank files' period that no bank row accounts for. Cash collections are normal here; check the Payment Mode.</p>
+    {{ section('📒 In the ledger, not in the bank', s.ledger_only, ledger_only_cols, 'ledger_only', 'Every ledger entry in this period has a bank row.', false) }}
 
     <h3>Download full report</h3>
     <a class="btn sec" href="{{ url_for('download', kind='report') }}">⬇️ Full report (JSON) — all statuses, all fields</a>
@@ -374,6 +392,21 @@ def _cell_filter(value):
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+
+@app.before_request
+def require_password():
+    if request.endpoint == "healthz":
+        return None
+    given = (request.authorization.password if request.authorization else None) or ""
+    if hmac.compare_digest(given.encode(), APP_PASSWORD.encode()):
+        return None
+    return Response("Please enter the password.", 401, {"WWW-Authenticate": 'Basic realm="Reconciliation"'})
+
+
+@app.route("/healthz")
+def healthz():
+    return "ok"
+
 
 @app.route("/")
 def index():
@@ -410,6 +443,7 @@ def index():
             txn_cols=", ".join(TRANSACTION_COLUMNS), member_cols=", ".join(MEMBER_COLUMNS),
             txn_skip_cols=TXN_SKIP_COLS, member_skip_cols=MEMBER_SKIP_COLS,
             matched_cols=MATCHED_COLS, partial_cols=PARTIAL_COLS, unmatched_cols=UNMATCHED_COLS,
+            ledger_only_cols=LEDGER_ONLY_COLS,
         )
     return _with_cookie(make_response(html), sid)
 
@@ -442,7 +476,13 @@ def upload(kind):
             path = s["tmp_dir"] / f"upload_{uuid4().hex[:8]}_{stem}{Path(f.filename).suffix}"
             f.save(path)  # streamed to disk, not held in RAM
             try:
-                summary = load(str(path))
+                digest = (kind, hashlib.sha256(path.read_bytes()).hexdigest())
+                if digest in s["file_hashes"]:
+                    summary = {"parsed": 0, "inserted": 0, "skipped": 0, "error": "This file is already loaded"}
+                else:
+                    summary = load(str(path), name=f.filename)
+                    if not summary["error"]:
+                        s["file_hashes"].add(digest)
             except Exception as exc:  # keep the app alive on a bad file
                 traceback.print_exc()  # full error in the terminal
                 summary = {"parsed": 0, "inserted": 0, "skipped": 0,
@@ -455,6 +495,7 @@ def upload(kind):
             summaries.append(summary)
 
         s["result"], s["matched"], s["partial"], s["unmatched"] = None, [], [], []  # stale now
+        s["ledger_only"] = []
         _flash(s, "ok", f"Processed {len(files)} file(s).")
     return _with_cookie(redirect(url_for("index")), sid)
 
@@ -471,6 +512,7 @@ def run():
         s["result"] = result
         details = result.get("details", []) if result.get("status") != "no_data" else []
         s["matched"] = result.get("matched_details", [])
+        s["ledger_only"] = result.get("ledger_only", [])
         s["partial"] = [d for d in details if d.get("status") == "partially_matched"]
         s["unmatched"] = [d for d in details if d.get("status") == "unmatched"]
     return _with_cookie(redirect(url_for("index") + "#recon-results"), sid)

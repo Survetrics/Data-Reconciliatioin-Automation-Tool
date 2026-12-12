@@ -1,296 +1,46 @@
-# Financial Data Reconciliation System
+# Financial Data Reconciliation
 
-A complete financial data reconciliation system that handles multi-source transaction
-processing across bank transactions, UPI payments, cash deposits, fixed deposits (FD),
-recurring deposits (RD), and equated monthly installments (EMI) for loans.
+A password-protected web page that checks bank / UPI statements against the internal ledger
+(`transactions-report.xlsx`) and lists what matches, what differs and what is missing on either side.
 
----
-
-## Quick Start (VS Code)
+## Run on your own PC
 
 ```bash
-# 1. Open the folder in VS Code
-code com_reconciliation
-
-# 2. Create a virtual environment
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-
-# 3. Install dependencies
+.venv\Scripts\activate            # Linux/Mac: source .venv/bin/activate
 pip install -r requirements.txt
-
-# 4. Run the application
+set APP_PASSWORD=a-password-of-12-or-more
+set LOCAL_DEV=1                    # only on your own PC (plain http)
 python run.py
 ```
 
-Then open <http://localhost:8000/docs> for the interactive API documentation.
+Open <http://127.0.0.1:5000>. Any user name works with the password.
 
-Alternative ways to start the server:
+## Deploy on Render
 
-```bash
-uvicorn main:app --reload --app-dir src     # from the project root
-cd src && python main.py                    # direct module run
-```
+Render -> New -> Blueprint -> select this repo (it reads `render.yaml` in the repo root). Render makes up
+`APP_PASSWORD`; read it in the service's Environment page. Keep it at **one worker**: the files a person has
+loaded live in that process. They are deleted after 30 idle minutes or when the server restarts.
 
-Press `F5` in VS Code to use the bundled debug configurations
-(`FastAPI: run.py`, `FastAPI: uvicorn --reload`, `Pytest: all tests`).
+With Docker: `APP_PASSWORD=... docker compose up`, then open <http://localhost:8000>.
 
-### Prerequisites
+## How rows are matched
 
-- Python 3.10+ (3.11 recommended)
-- pip 21.0+
-- SQLite (bundled with Python) for development; PostgreSQL for production
+A bank row matches a ledger entry when the member ID, the date, the direction (money in / money out) and the
+amount agree. Several rows that add up to one entry, or one row covering several members, also match.
 
----
+- Text dates are read day first (`05/11/2026` is 5 November), unless the column can only be month first.
+- A transaction with the same bank reference is loaded once, even from two files. Rows without a
+  reference are all kept.
+- Bank rows with a member ID but no readable date are listed as unmatched.
+- Ledger entries in the bank files' period with no bank row are listed separately. Cash is normal there.
 
-## Web app (Streamlit) — the easy way to reconcile files
-
-For uploading and reconciling files by hand (no curl, no API client needed),
-run the Streamlit app instead of/alongside the API:
-
-```bash
-# from the project root, with the same virtual environment activated
-streamlit run streamlit_app.py
-```
-
-This opens a browser tab (usually <http://localhost:8501>) with a three-step
-page:
-
-1. **Upload source data files** — the data you want to reconcile: bank,
-   UPI, cash, EMI, RD, FD exports, etc. Upload as many as you have (a
-   `Load transaction files` button processes all of them at once, e.g. 10).
-2. **Upload reference data files** — the data to reconcile *against* (your
-   member/policy master records), typically 2-3 files, via the same
-   multi-file upload + a `Load reference files` button.
-3. **Run reconciliation** — one button. It automatically covers *every*
-   date found across everything you loaded (not just today, since a batch
-   of uploaded files will usually span many dates), then shows a summary,
-   a match/partial/unmatched breakdown per date, a details table for
-   anything that didn't match cleanly, and JSON/CSV download buttons for
-   the report.
-
-Each browser session gets its own private, temporary SQLite database, so
-re-running with a clean slate is just the "New session" button in the
-sidebar — nothing is written into `data/reconciliation.db` or affects the
-FastAPI service above.
-
-Duplicate transaction/member IDs across files (e.g. the same row appearing
-in two of your ten source files) are detected and skipped automatically,
-and reported as "skipped" rather than silently dropped.
-
----
-
-## API Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/` | Service banner |
-| GET | `/api/health` | Health check |
-| POST | `/api/upload/transactions` | Upload one or more source/transaction files (multipart) |
-| POST | `/api/upload/members` | Upload one or more reference/member files (multipart) |
-| POST | `/api/reconcile/daily` | Trigger reconciliation for one day (optional `?date=YYYY-MM-DD`, defaults to today) |
-| POST | `/api/reconcile/full` | Reconcile every date currently loaded, aggregated into one summary |
-| GET | `/api/reconcile/date-range` | Distinct transaction dates currently loaded |
-| GET | `/api/reconcile/history` | Reconciliation history with filters |
-
-```bash
-curl http://localhost:8000/api/health
-curl -X POST http://localhost:8000/api/upload/transactions -F "files=@data/transactions.csv"
-curl -X POST http://localhost:8000/api/upload/members -F "files=@data/members.csv"
-curl -X POST http://localhost:8000/api/reconcile/full
-curl "http://localhost:8000/api/reconcile/history?start_date=2026-09-01&end_date=2026-09-30"
-```
-
----
-
-## Loading the sample data (script, without the web app)
-
-```bash
-cd src
-python -c "from services.reconciliation import DataLoader; \
-dl = DataLoader(); \
-print('members:', dl.load_members_from_csv('../data/members.csv')); \
-print('transactions:', dl.load_transactions_from_csv('../data/transactions.csv'))"
-```
-
-Then trigger a reconciliation for a date that has data:
-
-```bash
-curl -X POST "http://localhost:8000/api/reconcile/daily?date=2026-08-01"
-```
-
-Or reconcile every date the sample data spans in one call:
-
-```bash
-curl -X POST "http://localhost:8000/api/reconcile/full"
-```
-
----
-
-## Project Structure
+## Files
 
 ```
-com_reconciliation/
-├── streamlit_app.py                # Streamlit web app (upload + reconcile UI)
-├── src/
-│   ├── main.py                     # FastAPI application
-│   ├── config/
-│   │   ├── __init__.py
-│   │   └── settings.py             # Application configuration
-│   ├── models/
-│   │   ├── __init__.py             # Database models
-│   │   ├── transaction.py          # Transaction models
-│   │   ├── member.py               # Member models
-│   │   ├── reconciliation.py       # Reconciliation models
-│   │   └── database.py             # Database setup + full schema
-│   ├── services/
-│   │   ├── __init__.py
-│   │   ├── reconciliation.py       # Core reconciliation logic (daily + full/multi-date)
-│   │   ├── validation.py           # Data validation
-│   │   ├── report.py               # Report generation
-│   │   └── file_handler.py         # File upload validation + ingestion (transactions + members)
-│   ├── api/
-│   │   ├── __init__.py
-│   │   ├── endpoints.py            # API endpoints (incl. upload + full reconcile)
-│   │   └── routers.py              # Route definitions
-│   ├── utils/
-│   │   ├── __init__.py             # Utilities
-│   │   ├── helpers.py              # Helper functions
-│   │   ├── parsers.py              # Data parsers (TRANSACTION_COLUMNS, MEMBER_COLUMNS)
-│   │   ├── validators.py           # Boolean validators
-│   │   ├── config.py               # Config loader
-│   │   └── logger.py               # Logging
-│   ├── repositories/
-│   │   ├── __init__.py
-│   │   ├── transaction_repo.py     # Transaction repository
-│   │   ├── member_repo.py          # Member repository
-│   │   └── reconciliation_repo.py  # Reconciliation repository
-│   └── Dockerfile                  # Container configuration
-├── data/
-│   ├── transactions.csv            # Main transaction data
-│   ├── members.csv                 # Member data
-│   └── reconciliation_history.csv  # Reconciliation history
-├── tests/
-│   ├── conftest.py                 # Shared fixtures
-│   ├── unit/
-│   │   ├── test_transactions.py
-│   │   ├── test_reconciliation.py
-│   │   └── test_validation.py
-│   └── integration/
-│       └── test_api.py
-├── config/app.yaml
-├── .vscode/                        # VS Code launch + settings
-├── requirements.txt
-├── pyproject.toml
-├── run.py
-├── Dockerfile
-├── docker-compose.yml
-├── CHANGES.md                      # Fixes applied to the original draft
-└── README.md
+flask_app.py                     web page, password, uploads, downloads
+src/utils/parsers.py             reads .csv / .xlsx / .xls and finds the header row
+src/services/reconciliation.py   loading and matching
+src/repositories, src/models     the per-visitor SQLite database
+tests/                           python -m pytest
 ```
-
----
-
-## Features
-
-- Multi-source reconciliation (bank, UPI, cash, FD, RD, EMI)
-- Multi-file, multi-date reconciliation in one action (`/api/reconcile/full`,
-  and the Streamlit "Run reconciliation" button) — not limited to "today"
-- Streamlit web app for uploading and reconciling files without an API client
-- File upload API for both source and reference data (`/api/upload/...`)
-- Automated validation and cleaning of raw data
-- Duplicate detection and removal (within and across uploaded files)
-- Detailed reconciliation records with amount-difference tracking
-- REST API for operations
-- Structured logging with rotation
-- Pytest suite covering utils, repositories, services and the API
-
-### Technology Stack
-
-- **Backend**: FastAPI, SQLAlchemy 2.x, Uvicorn
-- **Web UI**: Streamlit
-- **Database**: SQLite (development), PostgreSQL (production)
-- **Data Processing**: Pandas, NumPy, openpyxl
-- **Validation**: Pydantic, custom validation logic
-- **Testing**: Pytest
-
----
-
-## Data Models
-
-### Members Table
-
-| Field | Type | Description |
-|-------|------|-------------|
-| member_id | string | Unique member identifier |
-| name | string | Member name |
-| code | string | Member code |
-| account_number | string | Bank account number |
-| branch | string | Branch location |
-| scheme | string | Scheme type |
-| payment_mode | string | Payment mode |
-| transaction_type | string | Transaction type |
-| o_balance | decimal | Opening balance |
-| credit | decimal | Total credits |
-| debit | decimal | Total debits |
-| c_balance | decimal | Closing balance |
-| maturity_amount | decimal | Maturity amount |
-
-### Transactions Table
-
-| Field | Type | Description |
-|-------|------|-------------|
-| id | string | Transaction identifier |
-| value_date | datetime | Transaction date |
-| txn_posted_date | datetime | Posted date |
-| description | string | Transaction description |
-| cr_dr | string | Credit/Debit indicator |
-| transaction_amount | decimal | Transaction amount |
-| available_balance | decimal | Available balance |
-| name | string | Account holder name |
-| policy_no_member_id | string | Member ID reference |
-| location | string | Location/branch |
-| branch | string | Branch used for matching |
-| transaction_type | string | Type used for matching |
-| source | string | Transaction source |
-
-Related tables: `emi_records`, `rd_records`, `fd_records`, `loan_records`,
-`reconciliation_records`.
-
----
-
-## Configuration
-
-Environment variables override `config/app.yaml`:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| DATABASE_URL | sqlite:///./data/reconciliation.db | Database connection string |
-| API_HOST | 0.0.0.0 | API server host |
-| API_PORT | 8000 | API server port |
-| LOG_LEVEL | INFO | Logging level |
-| DEBUG_MODE | false | Auto-reload / debug mode |
-
----
-
-## Testing
-
-```bash
-pytest              # all tests
-pytest tests/unit   # unit tests only
-pytest -v           # verbose
-```
-
----
-
-## Deployment
-
-```bash
-docker compose up -d      # app + PostgreSQL
-docker compose logs -f app
-docker compose down
-```
-
-To run the container against SQLite instead of PostgreSQL, set
-`DATABASE_URL=sqlite:///./data/reconciliation.db` in `docker-compose.yml`
-and remove the `db` service dependency.

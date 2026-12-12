@@ -34,9 +34,8 @@ RUN mkdir -p /app/data /app/logs
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1 \
-    DATABASE_URL=sqlite:///./data/reconciliation.db \
     LOG_LEVEL=INFO
 
 EXPOSE 8000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--app-dir", "src"]
+CMD ["gunicorn", "flask_app:app", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "8", "--timeout", "300"]

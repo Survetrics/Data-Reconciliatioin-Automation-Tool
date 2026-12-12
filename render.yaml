@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: data-reconciliation
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: com_reconciliation
+    buildCommand: pip install -r requirements.txt
+    # one worker: each browser's loaded files live in this process
+    startCommand: gunicorn flask_app:app --workers 1 --threads 8 --timeout 300
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: APP_PASSWORD
+        generateValue: true       # read it in the Render dashboard; any user name works

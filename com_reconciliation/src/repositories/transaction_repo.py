@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Optional
 
 from models.database import Transaction
@@ -9,10 +10,17 @@ from models.database import Transaction
 
 def _dedup_key(row: dict) -> str:
     """Fingerprint used to skip a row already loaded (e.g. the same file
-    uploaded twice, or the same transaction present in two source files)."""
+    uploaded twice, or the same transaction present in two source files).
+
+    A row with a real bank reference is the same transaction wherever it appears. Without one
+    ("-", "0", blank), two equal rows in a file are two real payments, so their position among
+    equal rows ("occurrence", see DataLoader) and their file are part of the fingerprint."""
+    reference = re.sub(r"[^A-Za-z0-9]", "", str(row.get("transaction_id") or ""))
+    has_reference = len(reference.strip("0")) >= 4
     parts = [
-        str(row.get("source") or ""),
-        str(row.get("transaction_id") or ""),
+        str(row.get("transaction_id")) if has_reference
+        else f"{row.get('source') or ''}#{row.get('occurrence', 1)}",
+        str(row.get("cr_dr") or ""),
         str(row.get("value_date") or ""),
         str(row.get("transaction_amount") or ""),
         ",".join(sorted(row.get("member_ids") or [])),
