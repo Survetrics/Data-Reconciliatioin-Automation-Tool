@@ -213,40 +213,46 @@ PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financial Data Reconciliation</title>
+<link rel="icon" href="{{ url_for('static', filename='mkccsl-logo.png') }}"><link rel="stylesheet" href="{{ url_for('static', filename='brand.css') }}">
 <style>
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;color:#222;background:#f6f7f9}
-.wrap{display:flex;min-height:100vh}
-aside{width:250px;background:#fff;border-right:1px solid #ddd;padding:16px;flex:none}
+body{margin:0;font:14px/1.55 var(--mk-font);color:var(--mk-ink);background:var(--mk-cream)}
+.wrap{display:flex}
+aside{width:260px;background:var(--mk-blue);border-right:1px solid var(--mk-line);padding:16px;flex:none}
 main{flex:1;padding:20px 28px;min-width:0}
-h1{margin:0 0 4px;font-size:26px} h2{margin:6px 0 8px;font-size:20px} h3{font-size:16px}
-.cap{color:#666;font-size:13px}
-.metric{margin:8px 0}.metric b{display:block;font-size:22px}
+h1,h2,h3{color:var(--mk-navy);font-weight:600}
+h1{margin:0 0 4px;font-size:25px} h2{margin:6px 0 8px;font-size:19px} h3{font-size:16px}
+.cap{color:var(--mk-mute);font-size:13px}
+.metric{margin:8px 0}.metric b{display:block;font-size:22px;font-weight:600;color:var(--mk-navy)}
 .metrics{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
-.metrics .metric{background:#fff;border:1px solid #ddd;border-radius:6px;padding:8px 14px;min-width:130px}
-button,.btn{background:#e74c3c;color:#fff;border:0;border-radius:5px;padding:8px 14px;cursor:pointer;font-size:14px;text-decoration:none;display:inline-block}
-button.sec,.btn.sec{background:#fff;color:#222;border:1px solid #bbb}
+.metrics .metric{background:#fff;border:1px solid var(--mk-line);border-radius:12px;padding:8px 14px;min-width:130px}
+button,.btn{background:var(--mk-orange);color:var(--mk-on-orange);border:0;border-radius:10px;padding:9px 16px;font-family:inherit;font-weight:600;cursor:pointer;font-size:14px;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{background:var(--mk-orange-dark)}
+button.sec,.btn.sec{background:#fff;color:var(--mk-navy);border:1px solid var(--mk-navy)}
+button.sec:hover,.btn.sec:hover{background:var(--mk-blue2)}
+:focus-visible{outline:2px solid var(--mk-navy);outline-offset:2px}
 button:disabled{opacity:.5;cursor:not-allowed}
-input[type=text]{padding:8px;border:1px solid #bbb;border-radius:5px;width:100%}
+input[type=text]{padding:9px 11px;border:1px solid var(--mk-line);border-radius:10px;width:100%;font:inherit}
 input[type=file]{margin:8px 0;display:block}
 table{border-collapse:collapse;width:100%;background:#fff;font-size:13px}
-th,td{border:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}
-th{background:#f0f1f3;position:sticky;top:0}
+th,td{border:1px solid var(--mk-line);padding:5px 8px;text-align:left;vertical-align:top}
+th{background:var(--mk-blue2);color:var(--mk-navy-dark);position:sticky;top:0}
 .scroll{overflow:auto;max-height:420px;margin:6px 0}
-details{background:#fff;border:1px solid #ddd;border-radius:6px;padding:8px 12px;margin:10px 0}
+details{background:#fff;border:1px solid var(--mk-line);border-radius:12px;padding:8px 12px;margin:10px 0}
 summary{cursor:pointer;font-weight:600}
-.box{background:#fff;border:1px solid #ddd;border-radius:6px;padding:12px;margin:10px 0}
+.box{background:#fff;border:1px solid var(--mk-line);border-radius:12px;padding:12px;margin:10px 0}
 .msg{padding:8px 12px;border-radius:5px;margin:8px 0}
-.msg.ok{background:#e8f8ee}.msg.warn{background:#fff6dc}.msg.err{background:#fdeaea}.msg.info{background:#e8f1fb}
-hr{border:0;border-top:1px solid #ddd;margin:22px 0}
+.msg.ok{background:#e8f8ee}.msg.warn{background:#fff6dc}.msg.err{background:#fdeaea}.msg.info{background:var(--mk-blue2)}
+hr{border:0;border-top:1px solid var(--mk-line);margin:22px 0}
 .bar{display:flex;align-items:center;margin:6px 0}.bar .l{width:150px}
 .bar .t{flex:1;background:#eee;border-radius:4px;overflow:hidden}
 .bar .f{color:#fff;padding:4px 8px;font-size:12px;min-width:24px}
-.top{position:fixed;bottom:24px;right:24px;background:#e74c3c;color:#fff;border-radius:50%;width:46px;height:46px;display:flex;align-items:center;justify-content:center;font-size:20px;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.3)}
-.row{display:flex;gap:8px;align-items:center}
-code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-break:break-word;display:block}
+.top{position:fixed;bottom:90px;right:24px;background:var(--mk-navy);color:#fff;border-radius:50%;width:46px;height:46px;display:flex;align-items:center;justify-content:center;font-size:20px;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+.row{display:flex;gap:10px;align-items:center}.row>button,.row>.btn{white-space:nowrap;flex:none}.row+.cap{margin-top:10px}
+code{background:var(--mk-blue2);padding:2px 4px;border-radius:3px;font-size:12px;word-break:break-word;display:block}
 @media(max-width:800px){.wrap{flex-direction:column}aside{width:auto}}
 </style></head><body>
+<header class="mk-head"><a class="mk-brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='mkccsl-logo.png') }}" alt=""><span><span class="soc">Manav Kalyan</span><span class="tool">Data Reconciliation</span></span></a></header>
 <div class="wrap">
 <aside>
   <h3>Session</h3>
@@ -254,7 +260,7 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
   <div class="metric">Reference files loaded<b>{{ s.member_summaries|length }}</b></div>
   {% if s.result %}<div class="msg ok">Reconciliation has been run.</div>
   {% else %}<div class="msg info">Reconciliation not run yet.</div>{% endif %}
-  <form method="post" action="{{ url_for('reset') }}"><button class="sec" style="width:100%">🗑️ New session (clear everything)</button></form>
+  <form method="post" action="{{ url_for('reset') }}"><button class="sec" style="width:100%">New session (clear everything)</button></form>
   <details><summary>Expected file columns</summary>
     <p class="cap">Source/transaction files:</p><code>{{ txn_cols }}</code>
     <p class="cap">Reference/member files:</p><code>{{ member_cols }}</code>
@@ -265,10 +271,10 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
 <main>
 <div id="recon-top"></div>
 <div class="row" style="justify-content:space-between">
-  <div><h1>🔄 Financial Data Reconciliation</h1>
+  <div><h1>Financial Data Reconciliation</h1>
   <div class="cap">Upload your source data files, upload the reference data to check them against, then run reconciliation and review the results — all in one place.</div></div>
-  {% if show_search %}<a class="btn sec" href="{{ url_for('index') }}">✖ Close search</a>
-  {% else %}<a class="btn" href="{{ url_for('index', search=1) }}">🔍 Search</a>{% endif %}
+  {% if show_search %}<a class="btn sec" href="{{ url_for('index') }}">Close search</a>
+  {% else %}<a class="btn" href="{{ url_for('index', search=1) }}">Search</a>{% endif %}
 </div>
 
 {% for kind, text in messages %}<div class="msg {{ kind }}">{{ text }}</div>{% endfor %}
@@ -285,7 +291,7 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
 <details {% if open %}open{% endif %}><summary>{{ title }} ({{ rows|length }} row(s))</summary>
   {% if not rows %}<div class="cap">{{ empty }}</div>{% else %}
     {{ table(rows, cols) }}
-    <a class="btn sec" href="{{ url_for('download', kind=kind) }}">⬇️ Download {{ title.split(' ', 1)[-1] }} (CSV)</a>
+    <a class="btn sec" href="{{ url_for('download', kind=kind) }}">Download {{ title }} (CSV)</a>
   {% endif %}
 </details>
 {% endmacro %}
@@ -293,7 +299,7 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
 {% if show_search %}
 <div class="box">
   <form method="get" class="row"><input type="hidden" name="search" value="1">
-    <input type="text" name="q" value="{{ q }}" autofocus placeholder="🔍 Transaction No / UTR / RRN, member name, or policy number...">
+    <input type="text" name="q" value="{{ q }}" autofocus placeholder="Transaction No / UTR / RRN, member name, or policy number...">
     <button>Search</button></form>
   {% if not q %}<div class="cap">Start typing a transaction/UTR/RRN number, member name, or policy number.</div>
   {% elif not found %}<div class="msg warn">No matches found for <b>{{ q }}</b>.</div>
@@ -313,37 +319,37 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
 {% endif %}
 
 <hr>
-<h2>1️⃣ Upload source data files</h2>
+<h2>Step 1: Upload source data files</h2>
 <p>The data you want to reconcile — bank transfers, UPI payments, cash deposits, EMI, RD, FD exports, and so on. Upload as many as you have (e.g. 10).</p>
 <form method="post" action="{{ url_for('upload', kind='txn') }}" enctype="multipart/form-data">
   <input type="file" name="files" multiple accept=".csv,.xlsx,.xls" required>
-  <button>📥 Load transaction files</button>
+  <button>Load transaction files</button>
 </form>
 {% if s.txn_summaries %}
   {{ table(s.txn_summaries, [('file','File'),('parsed','Rows found'),('inserted','Inserted'),('skipped','Skipped / duplicate'),('error','Error')]) }}
   <div class="cap"><b>{{ s.txn_summaries|sum(attribute='inserted') }}</b> transaction row(s) inserted so far across all files.</div>
-  {{ section('⏭️ Skipped rows', s.txn_skipped, txn_skip_cols, 'txn_skipped', 'Nothing skipped — every parsed row was either inserted or already covered above.', false) }}
+  {{ section('Skipped rows', s.txn_skipped, txn_skip_cols, 'txn_skipped', 'Nothing skipped — every parsed row was either inserted or already covered above.', false) }}
 {% endif %}
 
 <hr>
-<h2>2️⃣ Upload reference data files</h2>
+<h2>Step 2: Upload reference data files</h2>
 <p>The data to reconcile <i>against</i> — your member / policy master records. Usually a smaller set (e.g. 2-3 files).</p>
 <form method="post" action="{{ url_for('upload', kind='member') }}" enctype="multipart/form-data">
   <input type="file" name="files" multiple accept=".csv,.xlsx,.xls" required>
-  <button>📥 Load reference files</button>
+  <button>Load reference files</button>
 </form>
 {% if s.member_summaries %}
   {{ table(s.member_summaries, [('file','File'),('parsed','Rows found'),('inserted','Inserted'),('skipped','Skipped / duplicate'),('error','Error')]) }}
   <div class="cap"><b>{{ s.member_summaries|sum(attribute='inserted') }}</b> reference record(s) inserted so far across all files.</div>
-  {{ section('⏭️ Skipped rows', s.member_skipped, member_skip_cols, 'member_skipped', 'Nothing skipped — every parsed row was either inserted or already covered above.', false) }}
+  {{ section('Skipped rows', s.member_skipped, member_skip_cols, 'member_skipped', 'Nothing skipped — every parsed row was either inserted or already covered above.', false) }}
 {% endif %}
 
 <hr>
-<h2>3️⃣ Run reconciliation</h2>
+<h2>Step 3: Run reconciliation</h2>
 {% set nothing = not s.txn_summaries|sum(attribute='inserted') %}
 {% if nothing %}<div class="msg warn">Load at least one transaction file above before running reconciliation.</div>
 {% elif dr.count %}<p>Found transaction data across <b>{{ dr.count }}</b> date(s) ({{ span }}). Running reconciliation covers every one of them, not just today.</p>{% endif %}
-<form method="post" action="{{ url_for('run') }}"><button {% if nothing %}disabled{% endif %}>🚀 Run reconciliation</button></form>
+<form method="post" action="{{ url_for('run') }}"><button {% if nothing %}disabled{% endif %}>Run reconciliation</button></form>
 
 {% if res %}
   {% if res.status == 'no_data' %}<div class="msg warn">{{ res.message }}</div>
@@ -359,7 +365,7 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
       <div class="metric">Discrepancy amount (₹)<b>{{ '{:,.2f}'.format(sm.discrepancy_amount) }}</b></div>
     </div>
     {% set mx = [sm.matched, sm.partially_matched, sm.unmatched]|max or 1 %}
-    {% for label, n, color in [('Matched', sm.matched, '#2ecc71'), ('Partially matched', sm.partially_matched, '#f1c40f'), ('Unmatched', sm.unmatched, '#e74c3c')] %}
+    {% for label, n, color in [('Matched', sm.matched, '#157347'), ('Partially matched', sm.partially_matched, '#b4540a'), ('Unmatched', sm.unmatched, '#c02537')] %}
       <div class="bar"><div class="l">{{ label }}</div><div class="t"><div class="f" style="width:{{ (n / mx * 100)|round(1) }}%;background:{{ color }}">{{ n }}</div></div></div>
     {% endfor %}
 
@@ -368,18 +374,20 @@ code{background:#f0f1f3;padding:2px 4px;border-radius:3px;font-size:12px;word-br
     </details>
 
     <h3>Results by status</h3>
-    {{ section('✅ Matched', s.matched, matched_cols, 'matched', 'No transactions matched cleanly.', false) }}
-    {{ section('🟡 Partially matched', s.partial, partial_cols, 'partial', 'No partially-matched transactions.', true) }}
-    {{ section('🔴 Unmatched', s.unmatched, unmatched_cols, 'unmatched', 'No unmatched transactions.', true) }}
+    {{ section('Matched', s.matched, matched_cols, 'matched', 'No transactions matched cleanly.', false) }}
+    {{ section('Partially matched', s.partial, partial_cols, 'partial', 'No partially-matched transactions.', true) }}
+    {{ section('Unmatched', s.unmatched, unmatched_cols, 'unmatched', 'No unmatched transactions.', true) }}
     <p class="cap">Ledger entries dated within the bank files' period that no bank row accounts for. Cash collections are normal here; check the Payment Mode.</p>
-    {{ section('📒 In the ledger, not in the bank', s.ledger_only, ledger_only_cols, 'ledger_only', 'Every ledger entry in this period has a bank row.', false) }}
+    {{ section('In the ledger, not in the bank', s.ledger_only, ledger_only_cols, 'ledger_only', 'Every ledger entry in this period has a bank row.', false) }}
 
     <h3>Download full report</h3>
-    <a class="btn sec" href="{{ url_for('download', kind='report') }}">⬇️ Full report (JSON) — all statuses, all fields</a>
+    <a class="btn sec" href="{{ url_for('download', kind='report') }}">Full report (JSON) — all statuses, all fields</a>
   {% endif %}
 {% endif %}
 </main></div>
-<a class="top" href="#recon-top" title="Back to top">⬆️</a>
+<footer class="mk-foot"><span>Manav Kalyan Credit Co-operative Society Ltd.</span>
+<span class="by">Powered by <img src="{{ url_for('static', filename='survetrics-logo.png') }}" alt="Survetrics"></span></footer>
+<a class="top" href="#recon-top" title="Back to top">&uarr;</a>
 </body></html>
 """
 
